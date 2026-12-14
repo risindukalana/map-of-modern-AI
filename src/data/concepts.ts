@@ -65,38 +65,38 @@ export const TRACK_META: Record<
 > = {
   foundations: {
     label: 'Core Foundations',
-    accentClass: 'border-slate-500',
-    badgeClass: 'bg-slate-100 text-slate-800',
+    accentClass: 'border-slate-500 dark:border-slate-400',
+    badgeClass: 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200',
   },
   'models-ecosystem': {
     label: 'Models & Ecosystem',
-    accentClass: 'border-blue-500',
-    badgeClass: 'bg-blue-100 text-blue-800',
+    accentClass: 'border-blue-500 dark:border-blue-400',
+    badgeClass: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200',
   },
   multimodal: {
     label: 'Multimodal & Physical AI',
-    accentClass: 'border-purple-500',
-    badgeClass: 'bg-purple-100 text-purple-800',
+    accentClass: 'border-purple-500 dark:border-purple-400',
+    badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-200',
   },
   'training-alignment': {
     label: 'Training, Alignment & Prompting',
-    accentClass: 'border-amber-500',
-    badgeClass: 'bg-amber-100 text-amber-800',
+    accentClass: 'border-amber-500 dark:border-amber-400',
+    badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
   },
   'context-protocols': {
     label: 'Context, RAG & Protocols',
-    accentClass: 'border-emerald-500',
-    badgeClass: 'bg-emerald-100 text-emerald-800',
+    accentClass: 'border-emerald-500 dark:border-emerald-400',
+    badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',
   },
   'agents-apps': {
     label: 'Agents, Coding & Automation',
-    accentClass: 'border-indigo-500',
-    badgeClass: 'bg-indigo-100 text-indigo-800',
+    accentClass: 'border-indigo-500 dark:border-indigo-400',
+    badgeClass: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200',
   },
   'infra-governance': {
     label: 'Infra, Evals & Governance',
-    accentClass: 'border-rose-500',
-    badgeClass: 'bg-rose-100 text-rose-800',
+    accentClass: 'border-rose-500 dark:border-rose-400',
+    badgeClass: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200',
   },
 };
 
@@ -1723,6 +1723,7 @@ export const concepts: ConceptNode[] = [
       'Continuous Batching (In-Flight Batching)',
       'Prefill-Decode (PD) Disaggregation',
       'Speculative Decoding',
+      'Multi-Token Prediction (MTP)',
       'Best-of-N Sampling',
       'Distributed Inference',
       'Distributed Training',

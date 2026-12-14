@@ -21,30 +21,62 @@ export interface TierBand {
 }
 
 function validateDag(concepts: ConceptNode[]) {
-  const byId = new Map(concepts.map((c) => [c.id, c]));
+  const byId = new Map<string, ConceptNode>();
+
+  for (const concept of concepts) {
+    if (byId.has(concept.id)) {
+      throw new Error(`Duplicate concept ID detected: "${concept.id}"`);
+    }
+    byId.set(concept.id, concept);
+  }
+
+  for (const concept of concepts) {
+    const seenPrereqs = new Set<string>();
+    for (const prereqId of concept.prerequisites) {
+      if (seenPrereqs.has(prereqId)) {
+        throw new Error(
+          `Concept "${concept.id}" lists duplicate prerequisite "${prereqId}"`
+        );
+      }
+      seenPrereqs.add(prereqId);
+
+      const prereq = byId.get(prereqId);
+      if (!prereq) {
+        throw new Error(
+          `Concept "${concept.id}" references unknown prerequisite "${prereqId}"`
+        );
+      }
+      if (prereq.tier > concept.tier) {
+        throw new Error(
+          `Upward cross-tier dependency: "${concept.id}" (Tier ${concept.tier}) depends on "${prereqId}" (Tier ${prereq.tier})`
+        );
+      }
+    }
+  }
+
   const state = new Map<string, 'visiting' | 'visited'>();
 
   const dfs = (id: string, trail: string[]) => {
     const current = state.get(id);
     if (current === 'visiting') {
-      throw new Error(`Cycle detected in concepts DAG: ${[...trail, id].join(' -> ')}`);
+      throw new Error(
+        `Cycle detected in concepts DAG: ${[...trail, id].join(' -> ')}`
+      );
     }
     if (current === 'visited') return;
 
     state.set(id, 'visiting');
-    const node = byId.get(id);
-    if (!node) throw new Error(`Missing concept node: "${id}"`);
+    const node = byId.get(id)!;
 
     for (const prereqId of node.prerequisites) {
-      if (!byId.has(prereqId)) {
-        throw new Error(`Concept "${id}" references unknown prerequisite "${prereqId}"`);
-      }
       dfs(prereqId, [...trail, id]);
     }
     state.set(id, 'visited');
   };
 
-  for (const c of concepts) dfs(c.id, []);
+  for (const concept of concepts) {
+    dfs(concept.id, []);
+  }
 }
 
 function getIntraTierDepth(tierNodes: ConceptNode[]): Map<string, number> {
@@ -95,7 +127,7 @@ export function buildGraphLayout(concepts: ConceptNode[]) {
 
   dagre.layout(g);
 
-  // 2. Place nodes strictly inside their vertical tier bands
+  // 2. Place nodes strictly inside their vertical tier bands, separated by intra-tier depth
   const nodes: Node[] = [];
   const tierBands: TierBand[] = [];
   const tiers: Tier[] = [1, 2, 3, 4, 5];
@@ -105,27 +137,37 @@ export function buildGraphLayout(concepts: ConceptNode[]) {
     const tierNodes = concepts.filter((c) => c.tier === tier);
     const depths = getIntraTierDepth(tierNodes);
 
-    // Sort by intra-tier dependency depth first, then Dagre's x position
-    const sorted = [...tierNodes].sort((a, b) => {
-      const depthDiff = (depths.get(a.id) ?? 0) - (depths.get(b.id) ?? 0);
-      if (depthDiff !== 0) return depthDiff;
-      return g.node(a.id).x - g.node(b.id).x;
-    });
+    // Group by intra-tier depth so prerequisites always sit above dependents
+    const byDepth = new Map<number, ConceptNode[]>();
+    for (const node of tierNodes) {
+      const d = depths.get(node.id) ?? 0;
+      const bucket = byDepth.get(d);
+      if (bucket) {
+        bucket.push(node);
+      } else {
+        byDepth.set(d, [node]);
+      }
+    }
 
-    // Split into balanced rows (max MAX_COLS per row)
-    const rowCount = Math.max(1, Math.ceil(sorted.length / MAX_COLS));
-    const perRow = Math.ceil(sorted.length / rowCount);
+    const sortedDepths = [...byDepth.keys()].sort((a, b) => a - b);
     const rows: ConceptNode[][] = [];
-    for (let i = 0; i < sorted.length; i += perRow) {
-      rows.push(sorted.slice(i, i + perRow));
+
+    for (const d of sortedDepths) {
+      const bucket = byDepth.get(d)!;
+      bucket.sort((a, b) => g.node(a.id).x - g.node(b.id).x);
+
+      // Wrap only when a single depth level exceeds MAX_COLS
+      const rowCount = Math.ceil(bucket.length / MAX_COLS);
+      const perRow = Math.ceil(bucket.length / rowCount);
+      for (let i = 0; i < bucket.length; i += perRow) {
+        rows.push(bucket.slice(i, i + perRow));
+      }
     }
 
     const bandStartY = cursorY;
     let rowY = bandStartY + TIER_PADDING_TOP;
 
     for (const row of rows) {
-      // Re-sort each row horizontally by Dagre x to keep edges tidy
-      row.sort((a, b) => g.node(a.id).x - g.node(b.id).x);
       const totalRowWidth = row.length * NODE_WIDTH + (row.length - 1) * COL_GAP;
       const startX = -totalRowWidth / 2;
 
@@ -146,11 +188,13 @@ export function buildGraphLayout(concepts: ConceptNode[]) {
       rowY += NODE_HEIGHT + SUBROW_GAP;
     }
 
+    const rowAreaHeight =
+      rows.length > 0
+        ? rows.length * NODE_HEIGHT + (rows.length - 1) * SUBROW_GAP
+        : 0;
+
     const bandHeight =
-      TIER_PADDING_TOP +
-      rows.length * NODE_HEIGHT +
-      (rows.length - 1) * SUBROW_GAP +
-      TIER_PADDING_BOTTOM;
+      TIER_PADDING_TOP + rowAreaHeight + TIER_PADDING_BOTTOM;
 
     tierBands.push({
       tier,
