@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   ArrowDownRight,
   ArrowUpLeft,
@@ -44,6 +44,8 @@ export default function DetailDrawer({
   onSelectConcept,
   onClose,
 }: DetailDrawerProps) {
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!concept) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -52,6 +54,27 @@ export default function DetailDrawer({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [concept, onClose]);
+
+  // Reset drawer scroll when switching to another concept via prereq/unlock chips
+  useEffect(() => {
+    if (!concept) return;
+    scrollBodyRef.current?.scrollTo({ top: 0 });
+  }, [concept]);
+
+  // Prevent background page scroll on mobile while drawer is open
+  useEffect(() => {
+    if (!concept) return;
+    const isMobile =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(max-width: 767px)').matches;
+    if (!isMobile) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [concept]);
 
   if (!concept) return null;
 
@@ -69,11 +92,12 @@ export default function DetailDrawer({
 
       <aside
         role="dialog"
+        aria-modal="true"
         aria-label={concept.title}
-        className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950 sm:max-w-lg"
+        className="fixed inset-0 z-40 flex h-dvh w-full flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950 sm:inset-y-0 sm:left-auto sm:right-0 sm:max-w-lg"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-zinc-800">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-zinc-800">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600 dark:bg-zinc-800 dark:text-zinc-300">
@@ -100,14 +124,17 @@ export default function DetailDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close detail panel"
-            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-5 pb-10"
+        >
           {/* Summary + Complete toggle */}
           <div className="flex flex-col gap-3">
             <p className="text-sm leading-relaxed text-slate-600 dark:text-zinc-300">

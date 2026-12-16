@@ -39,12 +39,12 @@ const nodeTypes = {
 };
 
 // =========================================================================
-// SSR-safe localStorage & URL hash stores (useSyncExternalStore)
+// SSR-safe localStorage, viewport & hash stores (useSyncExternalStore)
 // =========================================================================
 const COMPLETED_KEY = 'ai-map-completed';
 const DEPTH_KEY = 'ai-map-depth';
 const STORAGE_EVENT = 'ai-map-storage';
-const HASH_EVENT = 'ai-map-hash';
+const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 const EMPTY_IDS: string[] = [];
 
 let cachedCompletedRaw: string | null = null;
@@ -55,6 +55,7 @@ function subscribeStorage(callback: () => void) {
   window.addEventListener(STORAGE_EVENT, callback);
   return () => {
     window.removeEventListener('storage', callback);
+    window.removeEventListener('STORAGE_EVENT', callback);
     window.removeEventListener(STORAGE_EVENT, callback);
   };
 }
@@ -90,22 +91,107 @@ function getDepthSnapshot(): DepthLevel {
   return 'plain';
 }
 
-function subscribeHash(callback: () => void) {
-  window.addEventListener('hashchange', callback);
-  window.addEventListener(HASH_EVENT, callback);
+function subscribeMediaQuery(callback: () => void) {
+  if (typeof window === 'undefined' || !window.matchMedia) {
+    return () => {};
+  }
+  const mql = window.matchMedia(DESKTOP_MEDIA_QUERY);
+  if (typeof mql.addEventListener === 'function') {
+    mql.addEventListener('change', callback);
+    return () => mql.removeEventListener('change', callback);
+  }
+  mql.addListener(callback);
+  return () => mql.removeListener(callback);
+}
+
+function getIsDesktopSnapshot(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
+
+// Selection + hash store decoupled from Next.js App Router's patched history API
+let currentSelectedHashId: string | null = null;
+let selectedHashInitialized = false;
+let pushedHashInSession = false;
+const selectedListeners = new Set<() => void>();
+
+function emitSelectedChange() {
+  selectedListeners.forEach((listener) => listener());
+}
+
+function readHashId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.location.hash.replace(/^#/, '').trim();
+    return raw ? decodeURIComponent(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function subscribeSelectedHash(callback: () => void) {
+  selectedListeners.add(callback);
+
+  const handleBrowserNav = () => {
+    const next = readHashId();
+    if (!next) {
+      pushedHashInSession = false;
+    }
+    if (next !== currentSelectedHashId) {
+      currentSelectedHashId = next;
+      emitSelectedChange();
+    }
+  };
+
+  window.addEventListener('hashchange', handleBrowserNav);
+  window.addEventListener('popstate', handleBrowserNav);
+
   return () => {
-    window.removeEventListener('hashchange', callback);
-    window.removeEventListener(HASH_EVENT, callback);
+    selectedListeners.delete(callback);
+    window.removeEventListener('hashchange', handleBrowserNav);
+    window.removeEventListener('popstate', handleBrowserNav);
   };
 }
 
-function getHashSnapshot(): string | null {
-  const id = window.location.hash.replace(/^#/, '').trim();
-  return id || null;
+function getSelectedHashSnapshot(): string | null {
+  if (!selectedHashInitialized && typeof window !== 'undefined') {
+    selectedHashInitialized = true;
+    currentSelectedHashId = readHashId();
+  }
+  return currentSelectedHashId;
+}
+
+function updateSelectedHash(
+  id: string | null,
+  historyMode: 'push' | 'replace' | 'none'
+) {
+  selectedHashInitialized = true;
+  currentSelectedHashId = id;
+  emitSelectedChange();
+
+  if (historyMode === 'none' || typeof window === 'undefined') return;
+
+  try {
+    // Always preserve the full pathname (including GitHub Pages basePath like /repo-name/)
+    const base = `${window.location.pathname}${window.location.search}`;
+    const nextUrl = id ? `${base}#${encodeURIComponent(id)}` : base;
+    const currentUrl = `${base}${window.location.hash}`;
+    if (nextUrl === currentUrl) return;
+
+    // Call History.prototype directly to bypass Next.js App Router's patched
+    // pushState/replaceState while preserving Next.js's existing history.state.
+    const nativeMethod =
+      historyMode === 'push'
+        ? History.prototype.pushState
+        : History.prototype.replaceState;
+    nativeMethod.call(window.history, window.history.state, '', nextUrl);
+  } catch {
+    // Never block opening/closing the drawer if History API is restricted
+  }
 }
 
 // =========================================================================
-// Desktop React Flow Canvas (inside ReactFlowProvider)
+// Desktop React Flow Canvas (only mounted on >= 768px)
 // =========================================================================
 interface CanvasProps {
   initialNodes: Node[];
@@ -295,7 +381,11 @@ function DependencyCanvas({
       if (!target) return;
       const cx = target.position.x + (target.width ?? 240) / 2;
       const cy = target.position.y + (target.height ?? 96) / 2;
-      setCenter(cx, cy, { zoom: 0.9, duration: 400 });
+      try {
+        setCenter(cx, cy, { zoom: 0.9, duration: 400 });
+      } catch {
+        // Ignore transient viewport errors during resize/unmount
+      }
     },
     [initialNodes, setCenter]
   );
@@ -336,7 +426,12 @@ function DependencyCanvas({
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={24} size={1} color="#cbd5e1" className="dark:opacity-20" />
+        <Background
+          gap={24}
+          size={1}
+          color="#cbd5e1"
+          className="dark:opacity-20"
+        />
         <Controls showInteractive={false} />
         <MiniMap
           pannable
@@ -395,6 +490,12 @@ export default function DependencyMap({
     seq: number;
   } | null>(null);
 
+  const isDesktop = useSyncExternalStore(
+    subscribeMediaQuery,
+    getIsDesktopSnapshot,
+    () => false
+  );
+
   const completedIds = useSyncExternalStore(
     subscribeStorage,
     getCompletedSnapshot,
@@ -408,8 +509,8 @@ export default function DependencyMap({
   );
 
   const hashId = useSyncExternalStore(
-    subscribeHash,
-    getHashSnapshot,
+    subscribeSelectedHash,
+    getSelectedHashSnapshot,
     () => null
   );
 
@@ -436,22 +537,30 @@ export default function DependencyMap({
   }, [selectedConcept, graphIndex]);
 
   const handleSelectConcept = useCallback((id: string, panToNode = false) => {
-    window.history.replaceState(null, '', `#${id}`);
-    window.dispatchEvent(new Event(HASH_EVENT));
+    const wasClosed = currentSelectedHashId === null;
+    if (wasClosed) {
+      pushedHashInSession = true;
+      updateSelectedHash(id, 'push');
+    } else {
+      updateSelectedHash(id, 'replace');
+    }
     if (panToNode) {
       setPanRequest((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }));
     }
   }, []);
 
   const handleCloseDrawer = useCallback(() => {
-    if (window.location.hash) {
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname + window.location.search
-      );
-      window.dispatchEvent(new Event(HASH_EVENT));
+    if (pushedHashInSession) {
+      pushedHashInSession = false;
+      updateSelectedHash(null, 'none');
+      try {
+        window.history.back();
+      } catch {
+        updateSelectedHash(null, 'replace');
+      }
+      return;
     }
+    updateSelectedHash(null, 'replace');
   }, []);
 
   const handleToggleComplete = useCallback((id: string) => {
@@ -480,7 +589,7 @@ export default function DependencyMap({
     <div className="flex min-h-screen flex-col bg-slate-50 dark:bg-zinc-950">
       {/* Top Bar */}
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-xs dark:border-zinc-800 dark:bg-zinc-950/90 sm:px-6">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex min-w-0 items-center gap-2.5">
           <Compass className="h-5 w-5 shrink-0 text-indigo-600 dark:text-indigo-400" />
           <div className="min-w-0">
             <h1 className="truncate text-sm font-bold text-slate-900 dark:text-zinc-50 sm:text-base">
@@ -505,34 +614,40 @@ export default function DependencyMap({
         </div>
       </header>
 
-      {/* Desktop Interactive Graph (>= 768px) */}
+      {/* Desktop Interactive Graph (>= 768px only) */}
       <div className="hidden md:block">
-        <ReactFlowProvider>
-          <DependencyCanvas
-            initialNodes={initialNodes}
-            initialEdges={initialEdges}
-            tierBands={tierBands}
-            concepts={concepts}
-            selectedId={selectedId}
-            hoveredId={hoveredId}
-            completedSet={completedSet}
-            panRequest={panRequest}
-            onSelectConcept={handleSelectConcept}
-            onHoverConcept={setHoveredId}
-            onClearSelection={handleCloseDrawer}
-          />
-        </ReactFlowProvider>
+        {isDesktop ? (
+          <ReactFlowProvider>
+            <DependencyCanvas
+              initialNodes={initialNodes}
+              initialEdges={initialEdges}
+              tierBands={tierBands}
+              concepts={concepts}
+              selectedId={selectedId}
+              hoveredId={hoveredId}
+              completedSet={completedSet}
+              panRequest={panRequest}
+              onSelectConcept={handleSelectConcept}
+              onHoverConcept={setHoveredId}
+              onClearSelection={handleCloseDrawer}
+            />
+          </ReactFlowProvider>
+        ) : (
+          <div className="h-[calc(100vh-3.5rem)] w-full" />
+        )}
       </div>
 
-      {/* Mobile Vertical Tier List (< 768px) */}
-      <div className="block md:hidden">
-        <MobileTierList
-          concepts={concepts}
-          selectedId={selectedId}
-          completedIds={completedSet}
-          onSelectConcept={(id) => handleSelectConcept(id, false)}
-        />
-      </div>
+      {/* Mobile Vertical Tier List (< 768px only) */}
+      {!isDesktop && (
+        <div className="block md:hidden">
+          <MobileTierList
+            concepts={concepts}
+            selectedId={selectedId}
+            completedIds={completedSet}
+            onSelectConcept={(id) => handleSelectConcept(id, false)}
+          />
+        </div>
+      )}
 
       {/* Shared Slide-Over Detail Drawer */}
       <DetailDrawer
